@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>TCG Card Organizer (Online Shared)</title>
+
+<style>
+  :root{
+    --bg:#0f1724; --card:#071028; --muted:#9aa7b8; --accent:#38bdf8; --panel:#0b1220;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    color: #e6eef6;
+  }
+  body{margin:0;background:linear-gradient(180deg,#071021 0%, #061427 100%);min-height:100vh;padding:24px;}
+  .app{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:360px 1fr;gap:20px;}
+  .panel{background:var(--card);border-radius:12px;padding:16px;box-shadow:0 6px 18px rgba(2,6,23,0.6);}
+  h1{margin:0 0 12px 0;font-size:20px;color:var(--accent);}
+  label{display:block;font-size:13px;color:var(--muted);margin-top:12px}
+  input[type="text"], input[type="number"], select, textarea{
+    width:100%;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);
+    background:var(--panel);color:inherit;font-size:14px;box-sizing:border-box;
+  }
+  textarea{min-height:90px;resize:vertical;}
+  .row{display:flex;gap:8px;}
+  .btn{display:inline-block;padding:8px 12px;border-radius:8px;background:var(--accent);color:#022;cursor:pointer;border:0;font-weight:600;}
+  .btn.secondary{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted);font-weight:500;}
+  .small{padding:6px 8px;font-size:13px;border-radius:8px;border:0;cursor:pointer;margin-right:6px}
+  .edit{background:#ffd166;color:#1b1b1b}
+  .delete{background:#ef476f;color:#fff}
+  .list{padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;}
+  .cardItem{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.03);}
+  .cardHeader{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .cardTitle{font-weight:700;margin:0;font-size:15px}
+  .meta{font-size:12px;color:var(--muted)}
+  .empty{color:var(--muted);padding:20px;text-align:center}
+  footer{margin-top:12px;text-align:center;font-size:13px;color:var(--muted);}
+  @media(max-width:880px){.app{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <div class="panel">
+    <h1>Card Editor</h1>
+    <input type="hidden" id="editingId" value="">
+    <label>Name</label>
+    <input id="name" type="text" placeholder="Card name" />
+    <label>Text</label>
+    <textarea id="text" placeholder="Card rules, lore, etc."></textarea>
+    <label>Tags</label>
+    <input id="tags" type="text" placeholder="Comma separated tags" />
+    <label>Type</label>
+    <select id="cardType">
+      <option>Unit</option>
+      <option>Hero</option>
+      <option>Weapon</option>
+      <option>Spell</option>
+    </select>
+    <label>Cost</label>
+    <input id="cost" type="number" min="0" />
+    <label>Power</label>
+    <input id="power" type="number" min="0" />
+    <label>Health</label>
+    <input id="health" type="number" min="0" />
+    <label>Color</label>
+    <select id="color">
+      <option>Colorless</option>
+      <option>Red</option>
+      <option>Blue</option>
+      <option>Green</option>
+      <option>Pink</option>
+      <option>White</option>
+      <option>Black</option>
+    </select>
+    <div style="margin-top:12px;">
+      <button class="btn" id="saveBtn">Save Card</button>
+      <button class="btn secondary" id="clearBtn">Clear</button>
+    </div>
+
+    <hr style="margin:20px 0;border-color:rgba(255,255,255,0.05)">
+    <label>Import / Export / Maintenance</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <input id="importFile" type="file" accept=".json,application/json" style="flex:1;color:var(--muted)">
+      <button class="btn secondary" id="importBtn">Import JSON</button>
+      <button class="btn secondary" id="exportBtn">Export JSON</button>
+      <button class="btn secondary" id="dedupeBtn">Remove Duplicates</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h1>Library (Shared)</h1>
+    <div id="cardList" class="list"></div>
+    <div id="empty" class="empty" style="display:none">No cards yet.</div>
+    <footer>All cards sync via Firebase Firestore.</footer>
+  </div>
+</div>
+
+<script type="module">
+/* ---------------- Firebase Setup ---------------- */
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
+import { 
+  getFirestore, collection, doc, setDoc, deleteDoc, getDocs, onSnapshot, orderBy, query 
+} from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+
+/* ✅ Your Firebase config */
+const firebaseConfig = {
+  apiKey: "AIzaSyDiOtiAKJYErIQgvzQZ4aJUPJhrORRI5Go",
+  authDomain: "projecticebreaker-88c1f.firebaseapp.com",
+  projectId: "projecticebreaker-88c1f",
+  storageBucket: "projecticebreaker-88c1f.firebasestorage.app",
+  messagingSenderId: "916227440377",
+  appId: "1:916227440377:web:0fba118474371cc44d6c28",
+  measurementId: "G-FQV7LJQZYV"
+};
+
+/* Initialize Firebase & Firestore */
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const cardsCol = collection(db, "cards");
+
+/* ---------------- App Logic ---------------- */
+const formEls = {
+  id: document.getElementById('editingId'),
+  name: document.getElementById('name'),
+  text: document.getElementById('text'),
+  tags: document.getElementById('tags'),
+  cost: document.getElementById('cost'),
+  power: document.getElementById('power'),
+  health: document.getElementById('health'),
+  color: document.getElementById('color'),
+  type: document.getElementById('cardType'),
+};
+const saveBtn = document.getElementById('saveBtn');
+const clearBtn = document.getElementById('clearBtn');
+const cardList = document.getElementById('cardList');
+const empty = document.getElementById('empty');
+const importFile = document.getElementById('importFile');
+const importBtn = document.getElementById('importBtn');
+const exportBtn = document.getElementById('exportBtn');
+const dedupeBtn = document.getElementById('dedupeBtn');
+
+function uid(){return 'c_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8);}
+
+function clearForm(){
+  Object.values(formEls).forEach(el=>{
+    if(el.tagName === 'SELECT') el.selectedIndex = 0;
+    else el.value = '';
+  });
+  formEls.id.value = '';
+  saveBtn.textContent = 'Save Card';
+}
+
+function fillForm(c){
+  for(const [k,el] of Object.entries(formEls)){
+    if(c[k] !== undefined && c[k] !== null) el.value = c[k];
+  }
+  saveBtn.textContent = 'Update Card';
+}
+
+async function saveCard(){
+  const data = {
+    id: formEls.id.value || uid(),
+    name: formEls.name.value.trim(),
+    text: formEls.text.value.trim(),
+    tags: formEls.tags.value.split(',').map(t=>t.trim()).filter(Boolean),
+    cost: formEls.cost.value ? Number(formEls.cost.value) : null,
+    power: formEls.power.value ? Number(formEls.power.value) : null,
+    health: formEls.health.value ? Number(formEls.health.value) : null,
+    color: formEls.color.value,
+    type: formEls.type.value,
+    updated: Date.now()
+  };
+  if(!data.name){alert("Please name the card.");return;}
+  await setDoc(doc(db, "cards", data.id), data);
+  clearForm();
+}
+
+/* Render the list */
+function renderList(cards){
+  cardList.innerHTML = '';
+  if(cards.length === 0){
+    empty.style.display = 'block';
+    return;
+  }
+  empty.style.display = 'none';
+  for(const c of cards){
+    const div = document.createElement('div');
+    div.className = 'cardItem';
+    div.innerHTML = `
+      <div class="cardHeader">
+        <div>
+          <div class="cardTitle">${c.name}</div>
+          <div class="meta">${c.color} • ${c.type} • Cost ${c.cost ?? '-'}</div>
+        </div>
+      </div>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:8px">${c.text || ''}</div>
+      <button class="small edit">Edit</button>
+      <button class="small delete">Delete</button>`;
+    div.querySelector('.edit').onclick = ()=> fillForm(c);
+    div.querySelector('.delete').onclick = ()=> deleteCard(c.id);
+    cardList.appendChild(div);
+  }
+}
+
+/* Firestore real-time listener */
+onSnapshot(query(cardsCol, orderBy("updated","desc")), snap=>{
+  const cards = snap.docs.map(d=>d.data());
+  renderList(cards);
+});
+
+/* Delete a card */
+async function deleteCard(id){ await deleteDoc(doc(db, "cards", id)); }
+
+/* Import JSON */
+importBtn.onclick = async ()=>{
+  if(!importFile.files || importFile.files.length===0){alert("Select a JSON file.");return;}
+  const file = importFile.files[0];
+  const text = await file.text();
+  try{
+    const parsed = JSON.parse(text);
+    const arr = Array.isArray(parsed) ? parsed : parsed.cards || [];
+    if(!Array.isArray(arr) || arr.length===0){alert("No valid cards in JSON.");return;}
+    let count = 0;
+    for(const c of arr){
+      const id = c.id || uid();
+      await setDoc(doc(db, "cards", id), {...c, id, updated: Date.now()});
+      count++;
+    }
+    alert(`Imported ${count} cards to database.`);
+  }catch(e){
+    console.error(e);
+    alert("Failed to import JSON.");
+  }
+  importFile.value = '';
+};
+
+/* Export JSON */
+exportBtn.onclick = async ()=>{
+  const snap = await getDocs(cardsCol);
+  const cards = snap.docs.map(d=>d.data());
+  const blob = new Blob([JSON.stringify(cards,null,2)], {type:"application/json"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `cards_export_${new Date().toISOString().replace(/[:.]/g,'-')}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+};
+
+/* Remove duplicates */
+dedupeBtn.onclick = async ()=>{
+  const snap = await getDocs(cardsCol);
+  const cards = snap.docs.map(d=>d.data());
+  const sig = c=>JSON.stringify({
+    name:c.name||'', text:c.text||'', tags:(c.tags||[]).slice().sort(),
+    cost:c.cost||0, power:c.power||0, health:c.health||0,
+    color:c.color||'', type:c.type||''
+  });
+  const seen = new Map(); let removed=0;
+  for(const c of cards){
+    const s = sig(c);
+    if(!seen.has(s)){ seen.set(s,c.id); }
+    else { await deleteDoc(doc(db,"cards",c.id)); removed++; }
+  }
+  alert(removed===0 ? "No duplicates found." : `Removed ${removed} duplicates.`);
+};
+
+/* Buttons */
+saveBtn.onclick = saveCard;
+clearBtn.onclick = clearForm;
+</script>
+
+</body>
+</html>
